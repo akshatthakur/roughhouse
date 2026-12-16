@@ -1,6 +1,7 @@
 package com.roughhouse.app;
 
 import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.AudioTrack;
@@ -57,6 +58,7 @@ final class Engine {
     volatile boolean monitoring;       // tune mode: mic open, nothing recorded
     private Thread monThread;
     volatile float inputGain = 1f;
+    volatile AudioDeviceInfo preferredMic;   // null = let Android pick (a plugged-in headset mic wins)
 
     Engine(Handler ui, Listener l) {
         this.ui = ui;
@@ -165,7 +167,7 @@ final class Engine {
     // --------------------------------------------------------------- recording
 
     /** Starts capturing into track t; audio before `punch` is discarded. Playback must be running. */
-    private static AudioRecord openMic() {
+    private AudioRecord openMic() {
         try {
             int min = AudioRecord.getMinBufferSize(SR, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
             AudioRecord ar = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SR,
@@ -174,6 +176,8 @@ final class Engine {
                 ar.release();
                 return null;
             }
+            AudioDeviceInfo mic = preferredMic;
+            if (mic != null) ar.setPreferredDevice(mic);
             return ar;
         } catch (RuntimeException e) {
             return null;

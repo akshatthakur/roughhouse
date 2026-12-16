@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
@@ -745,6 +747,79 @@ public class MainActivity extends Activity implements Engine.Listener {
         eng.s = s;
         eng.latencyFrames = prefs.getInt("lat", 120) * SR / 1000;
         eng.inputGain = (float) Math.pow(10, prefs.getInt("boost", 0) / 20.0);
+        eng.preferredMic = savedMic();
+    }
+
+    // ------------------------------------------------------------ microphone choice
+
+    /** Input devices worth recording from: phone mics, wired headsets and USB. */
+    private ArrayList<AudioDeviceInfo> mics() {
+        ArrayList<AudioDeviceInfo> out = new ArrayList<>();
+        AudioManager am = getSystemService(AudioManager.class);
+        if (am == null) return out;
+        for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_INPUTS)) {
+            switch (d.getType()) {
+                case AudioDeviceInfo.TYPE_BUILTIN_MIC:
+                case AudioDeviceInfo.TYPE_WIRED_HEADSET:
+                case AudioDeviceInfo.TYPE_USB_DEVICE:
+                case AudioDeviceInfo.TYPE_USB_HEADSET:
+                case AudioDeviceInfo.TYPE_USB_ACCESSORY:
+                    out.add(d);
+                    break;
+                default:
+                    break;
+            }
+        }
+        return out;
+    }
+
+    private static String micLabel(AudioDeviceInfo d) {
+        String where = d.getAddress() == null ? "" : d.getAddress().trim().toLowerCase(Locale.US);
+        switch (d.getType()) {
+            case AudioDeviceInfo.TYPE_BUILTIN_MIC:
+                return "phone mic" + (where.isEmpty() ? "" : " (" + where + ")");
+            case AudioDeviceInfo.TYPE_WIRED_HEADSET:
+                return "headphone mic";
+            default:
+                CharSequence n = d.getProductName();
+                return "USB: " + (n == null || n.length() == 0 ? "audio device" : n.toString());
+        }
+    }
+
+    /** The saved choice is kept by kind and address, since device ids change every time something is plugged in. */
+    private static String micKey(AudioDeviceInfo d) {
+        return d.getType() + "|" + (d.getAddress() == null ? "" : d.getAddress());
+    }
+
+    private AudioDeviceInfo savedMic() {
+        String key = prefs.getString("mic", "");
+        if (key.isEmpty()) return null;
+        AudioDeviceInfo sameKind = null;
+        for (AudioDeviceInfo d : mics()) {
+            if (micKey(d).equals(key)) return d;
+            if (sameKind == null && key.startsWith(d.getType() + "|")) sameKind = d;
+        }
+        return sameKind; // not connected right now: fall back to automatic
+    }
+
+    private String micChoiceText() {
+        String key = prefs.getString("mic", "");
+        if (key.isEmpty()) return "automatic (a plugged-in headset mic wins)";
+        AudioDeviceInfo d = savedMic();
+        return d != null ? micLabel(d) : "chosen mic isn't connected, using automatic";
+    }
+
+    private void pickMic(TextView shown) {
+        final ArrayList<AudioDeviceInfo> ms = mics();
+        CharSequence[] items = new CharSequence[ms.size() + 1];
+        items[0] = "automatic\nAndroid picks; a plugged-in headset mic wins";
+        for (int i = 0; i < ms.size(); i++) items[i + 1] = micLabel(ms.get(i));
+        list("record from", items, w -> {
+            prefs.edit().putString("mic", w == 0 ? "" : micKey(ms.get(w - 1))).apply();
+            applyEngineSettings();
+            if (shown != null) shown.setText(micChoiceText());
+            if (w > 0) note("new takes record from the " + micLabel(ms.get(w - 1)) + ". run calibrate if overdubs drift.");
+        });
     }
 
     // ================================================================ transport
@@ -1151,6 +1226,9 @@ public class MainActivity extends Activity implements Engine.Listener {
         ci.setPadding(0, dp(12), 0, dp(4));
         l.addView(ci);
         slider(l, "click volume", 100, Math.round(s.metroVol * 100), p -> p + "%", p -> s.metroVol = p / 100f);
+        heading(l, "microphone");
+        TextView micNow = para(l, micChoiceText(), 14, Ui.CREAM);
+        addChip(chipRow(l), "CHOOSE MIC", v -> pickMic(micNow));
         slider(l, "input boost", 24, prefs.getInt("boost", 0), p -> "+" + p + " dB",
                 p -> prefs.edit().putInt("boost", p).apply());
         slider(l, "latency compensation", 400, prefs.getInt("lat", 120), p -> p + " ms",

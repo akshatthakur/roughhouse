@@ -434,6 +434,8 @@ class App {
     eng.s = this.s;
     eng.latencyFrames = Math.round(prefs.get('lat', eng.guessLatencyMs()) * SR / 1000);
     eng.inputGain = Math.pow(10, prefs.get('boost', 0) / 20);
+    const mic = prefs.get('mic', null);
+    eng.setMic(mic && mic.id, mic && mic.label);
     eng.sync(this.s);
   }
 
@@ -676,6 +678,9 @@ class App {
     const s = this.s, l = body();
     toggle(l, 'one-bar count-in before recording', s.countIn, c => { s.countIn = c; });
     slider(l, 'click volume', 100, Math.round(s.metroVol * 100), p => p + '%', p => { s.metroVol = p / 100; this.eng.sync(s); });
+    heading(l, 'microphone');
+    const micNow = para(l, this.micChoiceText(), 14);
+    addChip(chipRow(l), 'CHOOSE MIC', () => this.pickMic(micNow));
     slider(l, 'input boost', 24, prefs.get('boost', 0), p => '+' + p + ' dB', p => prefs.set('boost', p));
     slider(l, 'latency compensation', 400, prefs.get('lat', this.eng.guessLatencyMs()), p => p + ' ms', p => prefs.set('lat', p));
     para(l, 'shifts new takes earlier so they line up with what you heard. calibrate measures it for you.', 12, 'dim');
@@ -683,6 +688,36 @@ class App {
       title: 'settings', body: l,
       buttons: [{ label: 'CALIBRATE', left: true, fn: () => this.calibrate() }, { label: 'DONE' }],
       onDismiss: () => { this.refreshAll(); this.save(); },
+    });
+  }
+
+  micChoiceText() {
+    const mic = prefs.get('mic', null);
+    return mic ? mic.label : 'automatic (whatever your device uses by default)';
+  }
+
+  async pickMic(shown) {
+    const eng = this.eng;
+    let ms = await eng.listMics();
+    // browsers only name the mics after access has been allowed once
+    if (!ms.length || ms.every(m => /^microphone \d+$/.test(m.label))) {
+      if (!(await eng.openMic())) { this.note("couldn't open the microphone. allow mic access for this site and try again."); return; }
+      if (!eng.isPlaying() && !eng.monitoring) eng.closeMic();
+      ms = await eng.listMics();
+    }
+    const items = ['automatic\nwhatever your device uses by default', ...ms.map(m => m.label)];
+    list('record from', items, w => {
+      const mic = w === 0 ? null : ms[w - 1];
+      prefs.set('mic', mic ? { id: mic.id, label: mic.label } : null);
+      this.applyEngineSettings();
+      if (!eng.isPlaying()) {
+        const tuning = eng.monitoring;
+        if (tuning) eng.stopMonitor();
+        eng.closeMic();
+        if (tuning) this.toggleTune();
+      }
+      if (shown) shown.textContent = this.micChoiceText();
+      if (mic) this.note('new takes record from ' + mic.label + '. run calibrate if overdubs drift.');
     });
   }
 

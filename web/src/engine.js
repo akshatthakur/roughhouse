@@ -134,13 +134,19 @@ export class Engine {
   async openMic() {
     await this.wake();
     if (this.stream) return true;
+    const base = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 };
+    const id = this.micId ? await this.resolveMic(this.micId, this.micLabel) : null;
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
-      });
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: id ? { ...base, deviceId: { exact: id } } : base });
     } catch (e) {
-      this.stream = null;
-      return false;
+      // the chosen mic was unplugged or refused: fall back to the browser's default
+      if (!id) { this.stream = null; return false; }
+      try {
+        this.stream = await navigator.mediaDevices.getUserMedia({ audio: base });
+      } catch {
+        this.stream = null;
+        return false;
+      }
     }
     try {
       this.src = this.ctx.createMediaStreamSource(this.stream);
@@ -151,6 +157,31 @@ export class Engine {
       return false;
     }
     return true;
+  }
+
+  /** The browser's microphones as [{id, label}] (labels appear once mic access has been allowed). */
+  async listMics() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
+    const ds = await navigator.mediaDevices.enumerateDevices();
+    return ds.filter(d => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications')
+      .map((d, i) => ({ id: d.deviceId, label: d.label || 'microphone ' + (i + 1) }));
+  }
+
+  /** Finds the saved mic by id, or by name when the browser has handed out a new id. */
+  async resolveMic(id, label) {
+    try {
+      const ms = await this.listMics();
+      const hit = ms.find(m => m.id === id) || (label && ms.find(m => m.label === label));
+      return hit ? hit.id : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Switches mics; takes effect the next time the mic opens (right away if only the tuner is on). */
+  setMic(id, label) {
+    this.micId = id || null;
+    this.micLabel = label || null;
   }
 
   closeMic() {
